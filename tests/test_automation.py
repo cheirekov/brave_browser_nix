@@ -105,6 +105,83 @@ class PackageManagerDetectionTests(unittest.TestCase):
                 detect_package_manager(root)
 
 
+class UpstreamPatchTests(unittest.TestCase):
+    def test_chromium_backport_is_only_used_for_the_reviewed_pair(self) -> None:
+        parent = "dddaafb376caed960222ec039fe068737c3bb2db"
+        for available, revision, version, backport in (
+            ("159.0.8154.58", parent, "159.0.8154.59", True),
+            ("159.0.8154.58", "unknown", "159.0.8154.58", False),
+            ("159.0.8154.59", "unknown", "159.0.8154.59", False),
+            ("159.0.8154.60", "unknown", "159.0.8154.60", False),
+        ):
+            with self.subTest(available=available, revision=revision):
+                result = subprocess.run(
+                    [
+                        "nix",
+                        "eval",
+                        "--impure",
+                        "--json",
+                        "--expr",
+                        'let source = import ./nix/chromium-source.nix { '
+                        f'available = "{available}"; required = "159.0.8154.59"; '
+                        f'revision = "{revision}"; '
+                        '}; in { inherit (source) version; backport = source.patch != null; }',
+                    ],
+                    cwd=ROOT,
+                    text=True,
+                    capture_output=True,
+                    check=True,
+                )
+                self.assertEqual(
+                    json.loads(result.stdout), {"version": version, "backport": backport}
+                )
+
+    def test_snapshot_applies_root_and_nested_patches_without_git_index(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            patches = root / "brave/patches"
+            for path in (root / "v8", patches / "v8"):
+                path.mkdir(parents=True)
+            (patches / ".repositories.cfg").write_text("# Chromium\n//\n\n//v8 # submodule")
+            for relative, patch_name in (("", ".root.patch"), ("v8", "nested.patch")):
+                target = root / relative / "example.txt"
+                target.write_text("before\n")
+                (patches / relative / patch_name).write_text(
+                    "diff --git a/example.txt b/example.txt\n"
+                    "--- a/example.txt\n+++ b/example.txt\n"
+                    "@@ -1 +1 @@\n-before\n+after\n"
+                )
+            result = self.run_driver(root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / "example.txt").read_text(), "after\n")
+            self.assertEqual((root / "v8/example.txt").read_text(), "after\n")
+            self.assertFalse((root / ".git").exists())
+
+    def test_rejects_patch_directory_traversal(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = pathlib.Path(temporary)
+            patches = root / "brave/patches"
+            patches.mkdir(parents=True)
+            (patches / ".repositories.cfg").write_text("//\n//../outside\n")
+            result = self.run_driver(root)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Invalid or duplicate Brave patch directory", result.stderr)
+
+    @staticmethod
+    def run_driver(root: pathlib.Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [
+                "bash",
+                ROOT / "scripts/apply-upstream-patches.sh",
+                ROOT / "patches/0000-fix-brave-patch-walker.patch",
+            ],
+            cwd=root,
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+
+
 class DeferredUpdateTests(unittest.TestCase):
     def test_chromium_mismatch_returns_75_and_restores_metadata(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -1,0 +1,10 @@
+diff --git a/chrome/VERSION b/chrome/VERSION
+index a890a44..fe9cea49 100644
+--- a/chrome/VERSION
++++ b/chrome/VERSION
+@@ -1,4 +1,4 @@
+ MAJOR=159
+ MINOR=0
+ BUILD=8154
+-PATCH=58
++PATCH=59

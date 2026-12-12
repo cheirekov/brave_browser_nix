@@ -40,8 +40,10 @@ verify_source() {
     || die "wrapper does not isolate the profile"
   grep -Fq 'config_dir.Append("br")' "$root/patches/0001-use-br-user-data-directory.patch" \
     || die "compiled default profile path is not patched to br"
+  grep -Fq 'config_dir.Append("br")' "$root/patches/0003-modern-user-data-directory.patch" \
+    || die "modern Chromium profile path is not patched to br"
   grep -Fq 'rebase_path(installer_sysroot, root_build_dir)' \
-    "$root/patches/0002-allow-linux-installer-without-sysroot.patch" \
+    "$root/package.nix" \
     || die "Linux installer targets do not support the distro build without a sysroot"
   grep -Fq "import branding from './brave/build/commands/lib/branding.js'" \
     "$root/package.nix" \
@@ -78,6 +80,14 @@ verify_source() {
     grep -Fq 'pnpm_config_offline=true pnpm rebuild' "$root/package.nix" \
       || die "pnpm lifecycle scripts are not forced offline"
   fi
+  local wdp_hash_key
+  case $(jq -r '.wdpPackageManager // "npm"' "$metadata") in
+    npm) wdp_hash_key=wdpNodeModulesHash ;;
+    pnpm) wdp_hash_key=wdpPnpmDepsHash ;;
+    *) die "unsupported Web Discovery package manager" ;;
+  esac
+  [[ $(jq -r --arg key "$wdp_hash_key" '.[$key]' "$metadata") == sha256-* ]] \
+    || die "Web Discovery dependencies are not hash-pinned"
   grep -Fq '/run/opengl-driver/lib' "$root/nix/br-wrapper.sh" \
     || die "wrapper does not select the NixOS graphics runtime"
   grep -Fq 'LIBVA_DRIVERS_PATH=' "$root/nix/br-wrapper.sh" \
@@ -91,9 +101,8 @@ verify_source() {
     || die "package does not retain the Mesa runtime in its closure"
   [[ $(grep -Fc 'for root, _, files in' "$root/patches/0000-fix-brave-patch-walker.patch") == 2 ]] \
     || die "Brave patch walker compatibility fix is incomplete"
-  [[ $(grep -nF '0000-fix-brave-patch-walker.patch' "$root/package.nix" | head -n1 | cut -d: -f1) \
-      -lt $(grep -nF 'python3 brave/script/apply-patches.py' "$root/package.nix" | head -n1 | cut -d: -f1) ]] \
-    || die "Brave patch walker fix is not applied before the patch driver"
+  grep -Fq 'scripts/apply-upstream-patches.sh' "$root/package.nix" \
+    || die "package does not use the Brave patch driver for source snapshots"
   grep -Fq "PATCH = 'patch'" "$root/patches/0000-fix-brave-patch-walker.patch" \
     || die "Brave patch walker does not use the offset-aware patch backend"
   grep -Fq \

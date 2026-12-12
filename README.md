@@ -99,9 +99,10 @@ upstream `allowBuilds`, so the workspace owns the `@brave/leo` preparation.
 The Chromium/Brave compilation consumes the resulting immutable node tree
 offline in both cases.
 
-The Web Discovery dependency is handled by its own fixed-output derivation.
-Both its npm tree and the patched generated `modules` tree are copied into the
-writable build source before Brave's patch and build phases.
+Web Discovery uses its own pinned dependency graph. Its legacy npm lockfile
+uses the original fixed-output derivation. New releases use a separate
+fixed-output pnpm store, then install from that store offline. The browser
+build copies the resulting dependency and workspace trees into the source.
 
 Brave currently declares `enable_tor` in
 `components/tor/buildflags/buildflags.gni`. Its buildflag target maps that GN
@@ -131,6 +132,20 @@ runtime. It exports the matching GLX/EGL, DRI, VA-API, and Vulkan search paths
 without adding experimental Chromium flags. The existing X11/Wayland choice
 and the profile at `~/.config/br` are unchanged.
 
+## Brave services and extensions
+
+The Nix cache signature establishes package provenance. Brave-hosted Sync uses
+a separate `BraveServiceKey` request header as well as a token derived from the
+Sync chain. Public source builds leave the service key empty, so an enabled
+Sync setup and a local token do not guarantee that the hosted service accepts
+the client. Do not put a private service key in a Nix expression or CI build
+argument that can be copied into a public store or cache.
+
+Chrome Web Store extension packages have their own CRX publisher proof. Keep
+verification enabled and diagnose failures using the message shown by
+**Add to Brave**. Opening the store or downloading a CRX alone does not test
+the browser's installer.
+
 On non-NixOS systems with the proprietary NVIDIA driver, launch `br` through a
 system driver wrapper such as NixGL so the userspace libraries match the loaded
 kernel driver. That configuration is outside the packaged Mesa fallback.
@@ -158,8 +173,11 @@ has not yet packaged Brave's Chromium revision, the updater exits with the
 temporary status `75` and restores both metadata files. The scheduled workflow
 treats only this status as a successful deferred update, records the reason in
 its job summary, and publishes no PR. Unsupported source formats, hash failures,
-and test failures remain errors. Other Brave channels are never followed by
-scheduled automation.
+and test failures remain errors. The sole Chromium exception is the verified
+`159.0.8154.58` to `159.0.8154.59` upstream patch, which changes only
+`chrome/VERSION` and retains exactly the same dependency revisions. Once
+nixpkgs supplies `.59` directly the patch is skipped. Scheduled automation
+tracks the Stable channel.
 
 The scheduled GitHub workflow opens or updates an idempotent
 `automation/brave-VERSION` pull request. Before updating an existing branch it

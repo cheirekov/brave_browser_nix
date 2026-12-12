@@ -19,9 +19,8 @@ def run(*argv: str) -> str:
     return result.stdout
 
 
-def prefetch(url: str) -> str:
-    data = json.loads(run("nix", "store", "prefetch-file", "--json", "--unpack", url))
-    return data["hash"]
+def prefetch(url: str) -> dict[str, str]:
+    return json.loads(run("nix", "store", "prefetch-file", "--json", "--unpack", url))
 
 
 def deps_from_file(path: pathlib.Path) -> dict[str, str]:
@@ -94,7 +93,7 @@ def main() -> int:
         source_urls = dict(urls)
         if leo_url is not None:
             source_urls["@brave/leo"] = leo_url
-        hashes = dict(
+        fetched = dict(
             zip(source_urls, pool.map(prefetch, source_urls.values()), strict=True)
         )
 
@@ -103,6 +102,9 @@ def main() -> int:
     new_core = f"https://github.com/brave/brave-core/archive/refs/tags/v{args.version}.tar.gz"
     old_wdp = old.get("deps", {}).get("vendor/web-discovery-project", {}).get("url")
     new_wdp = urls.get("vendor/web-discovery-project")
+    wdp_manager = detect_package_manager(
+        pathlib.Path(fetched["vendor/web-discovery-project"]["storePath"])
+    )
     wdp_hash = old.get("wdpNodeModulesHash") if old_wdp == new_wdp else None
     old_manager = old.get("corePackageManager", "npm")
 
@@ -120,13 +122,19 @@ def main() -> int:
         # reviewed when Chromium changes. Preserve it so updates remain
         # evaluable until that review is made.
         "devtoolsEsbuild": old["devtoolsEsbuild"],
-        "wdpNodeModulesHash": wdp_hash or "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "wdpPackageManager": wdp_manager,
         "deps": {
-            destination: {"url": url, "hash": hashes[destination]}
+            destination: {"url": url, "hash": fetched[destination]["hash"]}
             for destination, url in sorted(urls.items())
         },
     }
     placeholder = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+    if wdp_manager == "pnpm":
+        metadata["wdpPnpmDepsHash"] = (
+            (old.get("wdpPnpmDepsHash") if old_wdp == new_wdp else None) or placeholder
+        )
+    else:
+        metadata["wdpNodeModulesHash"] = wdp_hash or placeholder
     if package_manager == "pnpm":
         metadata["corePnpmDepsHash"] = (
             old.get("corePnpmDepsHash")
@@ -143,7 +151,7 @@ def main() -> int:
         )
         metadata["leo"] = {
             "url": leo_url,
-            "hash": hashes["@brave/leo"],
+            "hash": fetched["@brave/leo"]["hash"],
         }
         metadata["leoNpmDepsHash"] = leo_npm_hash or placeholder
     temporary = args.output.with_suffix(".json.new")

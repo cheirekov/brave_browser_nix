@@ -17,6 +17,12 @@
 }:
 let
   sources = import ./nix/source.nix { inherit pkgs; };
+  chromiumSource = import ./nix/chromium-source.nix {
+    available = chromium.version;
+    required = sources.chromiumVersion;
+    revision = chromium.passthru.upstream-info.DEPS.src.rev or null;
+  };
+  nixpkgsProvidesBuildTools = lib.versionAtLeast chromiumSource.version "154";
   braveVersionParts = lib.splitString "." sources.version;
   braveGnImports = lib.concatStringsSep " " [
     ''import("//brave/build/args/brave_defaults.gni")''
@@ -33,12 +39,14 @@ let
     # Brave carries the same Linux EULA default change in its own patch set.
     # Applying nixpkgs' Chromium backport first makes Brave's patch driver
     # correctly reject the duplicate as already applied.
-    patches = builtins.filter (
-      patch:
-      !(lib.hasInfix "revert-Show-Linux-first-run-terms-of-service-dialog-by-default.patch" (
-        toString patch
-      ))
-    ) (base.patches or [ ]);
+    patches =
+      builtins.filter (
+        patch:
+        !(lib.hasInfix "revert-Show-Linux-first-run-terms-of-service-dialog-by-default.patch" (
+          toString patch
+        ))
+      ) (base.patches or [ ])
+      ++ lib.optional (chromiumSource.patch != null) chromiumSource.patch;
     buildTargets = [
       "chrome_sandbox"
       "brave"
@@ -108,20 +116,34 @@ let
         brave/vendor/web-discovery-project/node_modules \
         brave/vendor/web-discovery-project/modules
 
-      # Brave 1.93 releases unpack os.walk() as a two-tuple in their
-      # legacy patch driver.  Fix the pinned helper before asking it to apply
-      # Brave's own Chromium patch series.
-      patch -p1 < ${./patches/0000-fix-brave-patch-walker.patch}
-      python3 brave/script/apply-patches.py
-      patch -p1 < ${./patches/0001-use-br-user-data-directory.patch}
-      patch -p1 < ${./patches/0002-allow-linux-installer-without-sysroot.patch}
-      substituteInPlace brave/components/common/rust_to_wasm.gni \
-        --replace-fail \
-          '    response_file_contents = [ "PATH=./" + host_path_sep +' \
-          '    response_file_contents = [
+      bash ${./scripts/apply-upstream-patches.sh} ${./patches/0000-fix-brave-patch-walker.patch}
+      if grep -Fq 'BraveGetDefaultUserDataDirectory' brave/chromium_src/chrome/common/chrome_paths_linux.cc; then
+        patch --batch --forward -p1 < ${./patches/0003-modern-user-data-directory.patch}
+      else
+        patch --batch --forward -p1 < ${./patches/0001-use-br-user-data-directory.patch}
+      fi
+      substituteInPlace chrome/installer/linux/BUILD.gn \
+        --replace-fail 'import("//brave/build/config.gni")' 'import("//brave/build/config.gni")
+
+      installer_sysroot = sysroot
+      if (installer_sysroot == "") {
+        installer_sysroot = "/"
+      }' \
+        --replace-fail 'rebase_path(sysroot, root_build_dir)' 'rebase_path(installer_sysroot, root_build_dir)'
+      if grep -Fq '"CARGO=abs@"' brave/components/common/rust_to_wasm.gni; then
+        substituteInPlace brave/components/common/rust_to_wasm.gni \
+          --replace-fail '    response_file_contents = [' '    response_file_contents = [
+        "CARGO_HOME=abs@" +
+            rebase_path("//brave/third_party/wasm/cargo-home", root_build_dir),'
+      else
+        substituteInPlace brave/components/common/rust_to_wasm.gni \
+          --replace-fail \
+            '    response_file_contents = [ "PATH=./" + host_path_sep +' \
+            '    response_file_contents = [
       "CARGO_HOME=" +
           rebase_path("//brave/third_party/wasm/cargo-home"),
       "PATH=./" + host_path_sep +'
+      fi
 
       # The upstream build command copies Brave's branding files into their
       # Chromium destinations immediately before GN generation.
@@ -167,6 +189,8 @@ let
       offline = true
       EOF
 
+    ''
+    + lib.optionalString (!nixpkgsProvidesBuildTools) ''
       # Brave builds additional Rust/WASM tools which need Cargo alongside the
       # rustc link already installed by nixpkgs' Chromium postPatch.
       ln -s ${pkgs.buildPackages.cargo}/bin/cargo \
@@ -176,6 +200,8 @@ let
       mkdir -p third_party/devtools-frontend/src/third_party/esbuild
       ln -s ${sources.devtoolsEsbuild}/bin/esbuild \
         third_party/devtools-frontend/src/third_party/esbuild/esbuild
+    ''
+    + ''
       python3 brave/build/util/version.py gen chrome/VERSION
     '';
 
@@ -190,7 +216,11 @@ let
 
     nativeBuildInputs =
       (base.nativeBuildInputs or [ ])
-      ++ lib.optionals (sources.corePackageManager == "pnpm") [ pkgs.pnpm_11 ];
+      ++ [ pkgs.gitMinimal ]
+      ++ lib.optionals (sources.corePackageManager == "pnpm") [
+        sources.braveNode
+        sources.bravePnpm
+      ];
 
     gnFlags = {
       # This upstream GN argument generates BUILDFLAG(ENABLE_TOR).
@@ -286,6 +316,9 @@ let
     ];
   };
 in
+assert lib.assertMsg (
+  chromiumSource.version == sources.chromiumVersion
+) "br requires Chromium ${sources.chromiumVersion}; nixpkgs supplies ${chromium.version}";
 stdenv.mkDerivation {
   pname = "br";
   inherit (sources) version;

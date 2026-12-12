@@ -87,7 +87,7 @@ jobs:
   build:
     name: build Brave ${{ needs.validate-selection.outputs.version }} at ${{ needs.validate-selection.outputs.ref }}
     needs: validate-selection
-    uses: cheirekov/nix-aws-build-infra/.github/workflows/nix-build.yml@592e14db659210294151018d47b3153327203df3
+    uses: cheirekov/nix-aws-build-infra/.github/workflows/nix-build.yml@96ea8eeef6246470bba28f78021b9e5e02873b1d
     permissions:
       contents: read
       id-token: write

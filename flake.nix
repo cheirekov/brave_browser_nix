@@ -72,6 +72,7 @@
           '';
 
           core-dependencies = package.unwrapped.passthru.sources.coreNodeModules;
+          web-discovery-dependencies = package.unwrapped.passthru.sources.wdpNodeModules;
           devtools-esbuild = package.unwrapped.passthru.sources.devtoolsEsbuild;
         }
         // nixpkgs.lib.optionalAttrs ((sourceMetadata.corePackageManager or "npm") == "npm") {
@@ -79,6 +80,9 @@
         }
         // nixpkgs.lib.optionalAttrs ((sourceMetadata.corePackageManager or "npm") == "pnpm") {
           core-pnpm-cache = package.unwrapped.passthru.sources.corePnpmDeps;
+        }
+        // nixpkgs.lib.optionalAttrs ((sourceMetadata.wdpPackageManager or "npm") == "pnpm") {
+          web-discovery-pnpm-cache = package.unwrapped.passthru.sources.wdpPnpmDeps;
         }
       );
 

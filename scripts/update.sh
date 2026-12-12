@@ -102,8 +102,16 @@ chromium_version=$(python3 "$repo_root/scripts/update_sources.py" \
   --version "$latest" --core "$core_path" --core-hash "$core_hash" --output "$metadata")
 
 (cd "$repo_root" && nix flake update nixpkgs)
-pinned_chromium=$(cd "$repo_root" && nix eval --impure --raw --expr \
-  'let f = builtins.getFlake (toString ./.); in (import f.inputs.nixpkgs { system = "x86_64-linux"; }).chromium.version')
+pinned_chromium=$(cd "$repo_root" && nix eval --impure --raw --expr '
+  let
+    f = builtins.getFlake (toString ./.);
+    pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; };
+    metadata = builtins.fromJSON (builtins.readFile ./nix/sources.json);
+  in (import ./nix/chromium-source.nix {
+    available = pkgs.chromium.version;
+    required = metadata.chromiumVersion;
+    revision = pkgs.chromium.passthru.upstream-info.DEPS.src.rev or null;
+  }).version')
 if [[ $pinned_chromium != "$chromium_version" ]]; then
   printf 'nixpkgs Chromium is %s, but Brave requires %s; retry after nixpkgs updates\n' \
     "$pinned_chromium" "$chromium_version" >&2
@@ -161,15 +169,26 @@ npm)
 esac
 
 wdp_log="$temporary/wdp.log"
-if ! (cd "$repo_root" && nix build --no-link --impure --expr \
-  'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).wdpNodeModules') \
+wdp_attr=wdpNodeModules
+wdp_hash_key=wdpNodeModulesHash
+if [[ $(jq -r '.wdpPackageManager // "npm"' "$metadata") == pnpm ]]; then
+  wdp_attr=wdpPnpmDeps
+  wdp_hash_key=wdpPnpmDepsHash
+fi
+build_wdp() {
+  (cd "$repo_root" && nix build --no-link --impure --expr \
+    "let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = \"x86_64-linux\"; }; in (import ./nix/source.nix { inherit pkgs; }).$1")
+}
+if ! build_wdp "$wdp_attr" \
   >"$wdp_log" 2>&1; then
   got=$(sed -n 's/^[[:space:]]*got:[[:space:]]*\(sha256-[^[:space:]]*\)$/\1/p' "$wdp_log" | tail -1)
   [[ -n $got ]] || { cat "$wdp_log" >&2; exit 1; }
-  jq --arg hash "$got" '.wdpNodeModulesHash = $hash' "$metadata" > "$temporary/sources.updated.json"
+  jq --arg key "$wdp_hash_key" --arg hash "$got" '.[$key] = $hash' "$metadata" > "$temporary/sources.updated.json"
   cp "$temporary/sources.updated.json" "$metadata"
-  (cd "$repo_root" && nix build --no-link --impure --expr \
-    'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).wdpNodeModules')
+  build_wdp "$wdp_attr"
+fi
+if [[ $wdp_attr == wdpPnpmDeps ]]; then
+  build_wdp wdpNodeModules
 fi
 
 (cd "$repo_root" && nix flake check && ./scripts/verify.sh --source . && git diff --check)
