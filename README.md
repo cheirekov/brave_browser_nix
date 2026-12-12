@@ -230,9 +230,12 @@ The full verifier checks `/bin/br`, `--version`, the desktop entry, runtime
 resource links, the isolated-profile wrapper, and the installed `args.gn` for
 `enable_tor=false`. The recorded GN configuration is stronger evidence than
 searching binary strings; upstream compile guards then exclude the Tor UI and
-implementation. A full build belongs on a large self-hosted runner and is not
-enabled on ordinary GitHub-hosted runners. It is available only through the
-`full Brave build` workflow's manual dispatch.
+implementation. The manual `full Brave build` workflow submits the selected
+commit to the AWS orchestrator using the large memory-heavy worker profile.
+GitHub Actions completes after submission. The commit receives a separate
+`Nix AWS / br / x86_64-linux / large / memory-heavy` Check when AWS finishes.
+Configure the protected environment using the infrastructure project's
+[GitHub CI setup](https://github.com/cheirekov/nix-aws-build-infra/blob/ead40e563f321e343600ec9d3aacda7c8a6cf5ac/docs/github-ci.md).
 
 For the recommended release gate:
 
@@ -244,8 +247,9 @@ For the recommended release gate:
 3. Confirm that the run title and `Confirmed full-build selection` summary show
    the intended ref, commit, Stable channel, and version. A mismatch stops
    before provisioning the large builder.
-4. Merge only after that exact commit's full build and result verification
-   succeed. If the PR head changes, run the manual build again for the new SHA.
+4. Merge after the Nix AWS Check succeeds on that exact commit. The Check
+   covers the build, result verification and cache publication. If the PR head
+   changes, dispatch a new build for the new SHA.
 
 ## Licensing
 
