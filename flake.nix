@@ -24,6 +24,7 @@
         {
           inherit (pkgs) br;
           default = pkgs.br;
+          source-patch-preflight = pkgs.br.passthru.sourcePatchPreflight;
         }
       );
 

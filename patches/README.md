@@ -28,6 +28,9 @@ upstream reorganized its Linux profile code.
 
 `chromium-159.0.8154.59.patch` is the complete upstream `.58` → `.59`
 diff (Chromium commit `feb46ee808abee961e9321277b70b55697d3f8ad`).
+For this Chromium version, `nix/chromium-source.nix` also pins the two WebUI
+test files that nixpkgs strips from Chromium and Brave's patches modify.
+The build restores each file if the Chromium snapshot does not contain it.
 
 Tor is disabled independently with Brave's supported `enable_tor=false` GN
 argument. Apart from the compatibility fix needed to run Brave's patch driver,

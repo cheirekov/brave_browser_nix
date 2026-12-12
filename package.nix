@@ -32,6 +32,53 @@ let
   ];
   redirectCC = pkgs.writeShellScript "brave-redirect-cc" (builtins.readFile ./nix/redirect-cc.sh);
 
+  chromiumPatches = base:
+    builtins.filter (
+      patch:
+      !(lib.hasInfix "revert-Show-Linux-first-run-terms-of-service-dialog-by-default.patch" (
+        toString patch
+      ))
+    ) (base.patches or [ ])
+    ++ lib.optional (chromiumSource.patch != null) chromiumSource.patch;
+
+  sourceUnpack =
+    lib.concatMapStrings (
+      { path, url, hash }:
+      let
+        source = pkgs.fetchurl { inherit url hash; };
+      in
+      ''
+        if [ ! -e "src/${path}" ]; then
+          install -Dm644 ${source} "src/${path}"
+        fi
+      ''
+    ) chromiumSource.testFiles
+    + ''
+      cp -a ${sources.core} src/brave
+      chmod -R u+w src/brave
+    ''
+    + lib.concatStringsSep "\n" (
+      lib.mapAttrsToList (path: source: ''
+        mkdir -p "src/brave/${lib.dirOf path}"
+        cp -a ${source} "src/brave/${path}"
+        chmod -R u+w "src/brave/${path}"
+      '') sources.deps
+    )
+    + ''
+      mkdir -p src/brave/vendor/web-discovery-project/.git
+      printf '%s\n' '${sources.deps."vendor/web-discovery-project"}' \
+        > src/brave/vendor/web-discovery-project/.git/HEAD
+    '';
+
+  sourcePatch = ''
+    bash ${./scripts/apply-upstream-patches.sh} ${./patches/0000-fix-brave-patch-walker.patch}
+    if grep -Fq 'BraveGetDefaultUserDataDirectory' brave/chromium_src/chrome/common/chrome_paths_linux.cc; then
+      patch --batch --forward -p1 < ${./patches/0003-modern-user-data-directory.patch}
+    else
+      patch --batch --forward -p1 < ${./patches/0001-use-br-user-data-directory.patch}
+    fi
+  '';
+
   unwrappedBase = chromium.passthru.mkDerivation (base: {
     name = "br-browser";
     version = sources.version;
@@ -39,14 +86,7 @@ let
     # Brave carries the same Linux EULA default change in its own patch set.
     # Applying nixpkgs' Chromium backport first makes Brave's patch driver
     # correctly reject the duplicate as already applied.
-    patches =
-      builtins.filter (
-        patch:
-        !(lib.hasInfix "revert-Show-Linux-first-run-terms-of-service-dialog-by-default.patch" (
-          toString patch
-        ))
-      ) (base.patches or [ ])
-      ++ lib.optional (chromiumSource.patch != null) chromiumSource.patch;
+    patches = chromiumPatches base;
     buildTargets = [
       "chrome_sandbox"
       "brave"
@@ -55,24 +95,7 @@ let
       "out"
       "sandbox"
     ];
-    postUnpack =
-      (base.postUnpack or "")
-      + ''
-        cp -a ${sources.core} src/brave
-        chmod -R u+w src/brave
-      ''
-      + lib.concatStringsSep "\n" (
-        lib.mapAttrsToList (path: source: ''
-          mkdir -p "src/brave/${lib.dirOf path}"
-          cp -a ${source} "src/brave/${path}"
-          chmod -R u+w "src/brave/${path}"
-        '') sources.deps
-      )
-      + ''
-        mkdir -p src/brave/vendor/web-discovery-project/.git
-        printf '%s\n' '${sources.deps."vendor/web-discovery-project"}' \
-          > src/brave/vendor/web-discovery-project/.git/HEAD
-      '';
+    postUnpack = (base.postUnpack or "") + sourceUnpack;
 
     postPatch = ''
       export HOME="$TMPDIR/br-home"
@@ -116,12 +139,7 @@ let
         brave/vendor/web-discovery-project/node_modules \
         brave/vendor/web-discovery-project/modules
 
-      bash ${./scripts/apply-upstream-patches.sh} ${./patches/0000-fix-brave-patch-walker.patch}
-      if grep -Fq 'BraveGetDefaultUserDataDirectory' brave/chromium_src/chrome/common/chrome_paths_linux.cc; then
-        patch --batch --forward -p1 < ${./patches/0003-modern-user-data-directory.patch}
-      else
-        patch --batch --forward -p1 < ${./patches/0001-use-br-user-data-directory.patch}
-      fi
+      ${sourcePatch}
       substituteInPlace chrome/installer/linux/BUILD.gn \
         --replace-fail 'import("//brave/build/config.gni")' 'import("//brave/build/config.gni")
 
@@ -233,6 +251,10 @@ let
       # build. Keep the community build in release/static mode: component debug
       # libraries do not carry the final Rust allocator dependency closure.
       is_debug = false;
+      # Chromium enables diagnostic DCHECKs by default in community builds.
+      # Match release behavior for these assertions in the browser package.
+      dcheck_always_on = false;
+      enable_expensive_dchecks = false;
       is_component_build = false;
       # Chromium defaults community Linux builds to its downloaded CIPD mold.
       # Nixpkgs already supplies lld through the system LLVM toolchain.
@@ -285,6 +307,31 @@ let
       builtins.replaceStrings [ "gn gen --args='" ] [ "gn gen --args='${braveGnImports} " ]
         old.configurePhase;
   });
+
+  sourcePatchPreflight = pkgs.stdenvNoCC.mkDerivation {
+    pname = "br-source-patch-preflight";
+    version = sources.version;
+    unpackPhase = unwrappedBase.unpackPhase;
+    inherit (unwrappedBase) postUnpack;
+    patches = unwrappedBase.patches;
+    nativeBuildInputs = [
+      pkgs.gitMinimal
+      pkgs.python3
+    ];
+    postPatch = sourcePatch;
+    dontConfigure = true;
+    dontBuild = true;
+    dontFixup = true;
+    installPhase = ''
+      runHook preInstall
+      touch "$out"
+      runHook postInstall
+    '';
+    meta = {
+      description = "Apply pinned Chromium and Brave source patches without compiling";
+      platforms = [ "x86_64-linux" ];
+    };
+  };
 
   libPath = lib.makeLibraryPath [
     libva
@@ -344,6 +391,7 @@ stdenv.mkDerivation {
   '';
   passthru = {
     inherit unwrapped;
+    inherit sourcePatchPreflight;
     inherit (unwrapped) sandbox;
     inherit (unwrapped.passthru) sandboxExecutableName sources;
   };

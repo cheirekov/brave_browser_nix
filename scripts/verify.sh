@@ -24,6 +24,12 @@ verify_source() {
     || die "package does not set enable_tor=false"
   grep -Eq 'is_official_build[[:space:]]*=[[:space:]]*false' "$root/package.nix" \
     || die "package does not select the community/source build mode"
+  grep -Eq 'is_debug[[:space:]]*=[[:space:]]*false' "$root/package.nix" \
+    || die "package does not select release mode"
+  grep -Eq 'dcheck_always_on[[:space:]]*=[[:space:]]*false' "$root/package.nix" \
+    || die "package does not disable always-on DCHECKs"
+  grep -Eq 'enable_expensive_dchecks[[:space:]]*=[[:space:]]*false' "$root/package.nix" \
+    || die "package does not disable expensive DCHECKs"
   grep -Eq 'use_mold[[:space:]]*=[[:space:]]*false' "$root/package.nix" \
     || die "package does not disable Chromium's unavailable CIPD mold linker"
   grep -Fq 'cc_wrapper = "${redirectCC}"' "$root/package.nix" \
@@ -125,6 +131,12 @@ verify_result() {
     || die "recorded GN arguments do not contain enable_tor=false"
   grep -Eq '^is_official_build[[:space:]]*=[[:space:]]*false$' "$result/share/br/build-args.gn" \
     || die "recorded GN arguments do not select the community/source build mode"
+  grep -Eq '^is_debug[[:space:]]*=[[:space:]]*false$' "$result/share/br/build-args.gn" \
+    || die "recorded GN arguments do not select release mode"
+  grep -Eq '^dcheck_always_on[[:space:]]*=[[:space:]]*false$' "$result/share/br/build-args.gn" \
+    || die "recorded GN arguments do not disable always-on DCHECKs"
+  grep -Eq '^enable_expensive_dchecks[[:space:]]*=[[:space:]]*false$' "$result/share/br/build-args.gn" \
+    || die "recorded GN arguments do not disable expensive DCHECKs"
   grep -Eq '^use_mold[[:space:]]*=[[:space:]]*false$' "$result/share/br/build-args.gn" \
     || die "recorded GN arguments do not disable the unavailable CIPD mold linker"
   grep -Eq '^cc_wrapper[[:space:]]*=' "$result/share/br/build-args.gn" \

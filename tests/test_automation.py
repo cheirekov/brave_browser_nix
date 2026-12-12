@@ -136,6 +136,37 @@ class UpstreamPatchTests(unittest.TestCase):
                     json.loads(result.stdout), {"version": version, "backport": backport}
                 )
 
+    def test_removed_chromium_fixtures_are_pinned_to_the_affected_release(self) -> None:
+        result = subprocess.run(
+            [
+                "nix",
+                "eval",
+                "--impure",
+                "--json",
+                "--expr",
+                'let source = required: import ./nix/chromium-source.nix { '
+                'available = required; revision = null; '
+                'inherit required; }; in { current = (source "159.0.8154.59").testFiles; '
+                'next = (source "159.0.8154.60").testFiles; }',
+            ],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        fixtures = json.loads(result.stdout)
+        self.assertEqual(fixtures["next"], [])
+        self.assertEqual(
+            [item["path"] for item in fixtures["current"]],
+            [
+                "chrome/test/data/webui/settings/personalization_options_test.ts",
+                "chrome/test/data/webui/settings/sync_test_util.ts",
+            ],
+        )
+        for item in fixtures["current"]:
+            self.assertTrue(item["url"].endswith(f'/{item["path"]}'))
+            self.assertTrue(item["hash"].startswith("sha256-"))
+
     def test_snapshot_applies_root_and_nested_patches_without_git_index(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)

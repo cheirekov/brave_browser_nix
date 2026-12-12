@@ -146,6 +146,31 @@ verification enabled and diagnose failures using the message shown by
 **Add to Brave**. Opening the store or downloading a CRX alone does not test
 the browser's installer.
 
+To validate a new build, use a temporary profile with no managed or unpacked
+copy of the extension. Install the public Bitwarden extension from the Chrome
+Web Store, confirm its ID and source in `brave://extensions`, then restart the
+browser and check that it stays enabled. Trigger an update check in the
+extensions page and verify the updater response for that extension. Confirm
+an actual version change separately when the store has a newer release.
+If installation fails, record the browser version, installer error, applicable
+extension policies from `brave://policy`, and HTTP status from the extension
+updater. Keep cookies, credentials, and full network logs out of public issues.
+
+For hosted Sync, use `brave://sync-internals` to check the server URL, HTTP
+status, and whether a sync cycle completed. A generated chain token and an
+HTTP 403 point to a service authorization failure. Confirm whether Brave
+supports access for downstream builds before changing authentication.
+[Brave build configuration](https://github.com/brave/brave-browser/wiki/Build-configuration)
+documents the service settings separately from package signing.
+
+[Brave's `go-sync` server](https://github.com/brave/go-sync) is an option for a
+separate test chain. Brave documents a custom Sync URL for
+[desktop and Android](https://github.com/brave/brave-browser/issues/43181).
+Check support on the target mobile release first, especially on
+[iOS](https://github.com/brave/brave-browser/issues/48659). Before moving any
+existing data, confirm two-way sync using a disposable bookmark and the same
+server URL on both clients. Keep the existing chain intact during that test.
+
 On non-NixOS systems with the proprietary NVIDIA driver, launch `br` through a
 system driver wrapper such as NixGL so the userspace libraries match the loaded
 kernel driver. That configuration is outside the packaged Mesa fallback.
@@ -219,6 +244,18 @@ nix flake check
 ./scripts/verify.sh --source .
 ```
 
+Before a full build, the pinned Chromium patch set and Brave source patches
+can be applied to the exact locked source snapshot without running GN or
+compiling:
+
+```console
+nix build .#source-patch-preflight
+```
+
+This opt-in preflight is intentionally separate from the scheduled metadata
+updater and lightweight checks because preparing and patching Chromium source
+adds substantial download and disk costs.
+
 Full verification after the resource-intensive build:
 
 ```console
@@ -227,10 +264,11 @@ nix build .#br
 ```
 
 The full verifier checks `/bin/br`, `--version`, the desktop entry, runtime
-resource links, the isolated-profile wrapper, and the installed `args.gn` for
-`enable_tor=false`. The recorded GN configuration is stronger evidence than
-searching binary strings; upstream compile guards then exclude the Tor UI and
-implementation. The manual `full Brave build` workflow submits the selected
+resource links, the isolated-profile wrapper, and the installed `args.gn`.
+It requires `enable_tor=false`, release mode, and both `dcheck_always_on` and
+`enable_expensive_dchecks` disabled. Chromium enables these diagnostic
+assertions by default in community builds, where they can abort the browser.
+The manual `full Brave build` workflow submits the selected
 commit to the AWS orchestrator using the large memory-heavy worker profile.
 GitHub Actions completes after submission. The commit receives a separate
 `Nix AWS / br / x86_64-linux / large / memory-heavy` Check when AWS finishes.
@@ -250,6 +288,54 @@ For the recommended release gate:
 4. Merge after the Nix AWS Check succeeds on that exact commit. The Check
    covers the build, result verification and cache publication. If the PR head
    changes, dispatch a new build for the new SHA.
+
+### Graphical smoke test and profile acceptance
+
+Run the staged executable from the target desktop before installing it:
+
+```console
+python3 scripts/smoke_browser.py ./result
+```
+
+The script uses a disposable home and XDG directories. It opens no remote
+pages and uses a private DevTools pipe. It tests the browser-reported Linux
+sandbox, reads known canvas and image colors from a compositor screenshot,
+follows a local link, and reports the GL renderer and GPU compositor status.
+For hardware acceptance, run it on the target display session and check the
+renderer and compositing status against the expected hardware. A virtual
+display or software renderer covers basic rendering. Run on X11 and Wayland
+separately where both matter.
+
+For the reported tab crashes, run a separate test on the target machine with
+hardware acceleration enabled. Open and close an image and a video in Telegram
+Web, navigate and play media on Facebook, and open and use ChatGPT. Repeat after
+a clean restart. Record the browser version and whether any tab crashes, the
+browser exits, or Crashpad records a new fatal report. Use the same actions on
+the previous release when comparing results.
+
+On Ubuntu, a sandbox startup failure can involve AppArmor's restrictions on
+unprivileged user namespaces or a setuid helper that cannot elevate in the
+current session. Correlate a fresh failure with kernel AppArmor events and
+check the configured helper's owner, mode, mount flags, and launch context.
+Keep the browser sandbox and host restrictions enabled. [Ubuntu AppArmor
+documentation][ubuntu-apparmor] describes the namespace policy.
+
+For an existing profile, fully quit the original browser and record its data
+root and profile directory from `brave://version`. The display name shown in
+the profile menu can differ from the directory name. Save the complete user
+data root, including `Local State`, in a private backup. Make a separate
+working copy under a fresh private XDG configuration root named `config/br`;
+use a separate XDG cache root as well. Launch the staged executable on that
+copy from the same desktop account with `--disable-sync` while checking local
+migration. Verify the copied profile path before opening existing data. Verify
+profile selection, bookmarks, history, local extension state and persistence
+across a clean restart. Check keyring-backed data separately and use an
+independent test profile for live Sync acceptance. If a rollback is needed,
+close the candidate and use the previous executable with the original profile
+or a fresh copy of the pre-upgrade backup. A profile opened by a newer Chromium
+may have a newer schema.
+
+[ubuntu-apparmor]: https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions
 
 ## Licensing
 
