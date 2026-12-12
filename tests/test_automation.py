@@ -304,7 +304,11 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertIn("needs: validate-selection", self.build_workflow)
         self.assertRegex(
             self.build_workflow,
-            r"nix-build\.yml@[0-9a-f]{40}",
+            r"(?m)^    uses: cheirekov/nix-aws-build-infra/\.github/workflows/nix-job\.yml@[0-9a-f]{40}$",
+        )
+        self.assertIn(
+            "commit: ${{ needs.validate-selection.outputs.sha }}",
+            self.build_workflow,
         )
 
 
