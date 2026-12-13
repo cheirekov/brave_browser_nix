@@ -166,8 +166,11 @@ let
       # The upstream build command copies Brave's branding files into their
       # Chromium destinations immediately before GN generation.
       node --input-type=module <<'EOF'
-      import config from './brave/build/commands/lib/config.ts'
+      import config, * as configModule from './brave/build/commands/lib/config.ts'
       import branding from './brave/build/commands/lib/branding.js'
+      if (configModule.setConfigInstance) {
+        configModule.setConfigInstance(configModule.Config.load())
+      }
       config.channel = ""
       branding.update()
       EOF
@@ -318,12 +321,15 @@ let
       pkgs.gitMinimal
       pkgs.python3
     ];
-    postPatch = sourcePatch;
+    # Keep the Brave patch driver explicit here. Its source-root assumption is
+    # tied to the Chromium derivation's unpack phase, so run it immediately
+    # after stdenv has completed the pinned Chromium patchPhase.
     dontConfigure = true;
     dontBuild = true;
     dontFixup = true;
     installPhase = ''
       runHook preInstall
+      ${sourcePatch}
       touch "$out"
       runHook postInstall
     '';
