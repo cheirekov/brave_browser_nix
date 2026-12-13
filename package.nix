@@ -230,7 +230,8 @@ let
     # paths. Ninja actions patched by Brave import brave_chromium_utils and
     # must inherit the same environment when built through nixpkgs Chromium.
     preBuild = (base.preBuild or "") + ''
-      export PYTHONPATH="$(pwd)/brave/script:$(pwd)/tools/grit/grit/extern:$(pwd)/brave/vendor/requests:$(pwd)/brave/third_party/cryptography:$(pwd)/brave/third_party/macholib:$(pwd)/build:$(pwd)/third_party/depot_tools''${PYTHONPATH:+:$PYTHONPATH}"
+      # depot_tools/utils.py shadows SPIRV-Tools' utils namespace package.
+      export PYTHONPATH="$(pwd)/brave/script:$(pwd)/tools/grit/grit/extern:$(pwd)/brave/vendor/requests:$(pwd)/brave/third_party/cryptography:$(pwd)/brave/third_party/macholib:$(pwd)/build''${PYTHONPATH:+:$PYTHONPATH}"
       export PYTHONUNBUFFERED=1
       export CARGO_NET_OFFLINE=true
     '';
