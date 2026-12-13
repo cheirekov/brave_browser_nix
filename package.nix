@@ -141,7 +141,7 @@ let
 
       ${sourcePatch}
       substituteInPlace chrome/installer/linux/BUILD.gn \
-        --replace-fail 'import("//brave/build/config.gni")' 'import("//brave/build/config.gni")
+        --replace-fail 'import("//build/config/sysroot.gni")' 'import("//build/config/sysroot.gni")
 
       installer_sysroot = sysroot
       if (installer_sysroot == "") {
