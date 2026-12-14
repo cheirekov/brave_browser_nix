@@ -139,6 +139,14 @@ let
         brave/vendor/web-discovery-project/node_modules \
         brave/vendor/web-discovery-project/modules
 
+      ${lib.optionalString ((sources.wdpPackageManager or "npm") == "pnpm") ''
+        # This action uses Nix's pnpm and the workspace prepared above from
+        # the lockfile. Prevent pnpm from downloading or reinstalling either.
+        substituteInPlace brave/script/web_discovery_project.py \
+          --replace-fail "[pnpm, 'run', 'build-module']" \
+            "[pnpm, '--config.pm-on-fail=ignore', '--config.verify-deps-before-run=false', 'run', 'build-module']"
+      ''}
+
       ${sourcePatch}
       substituteInPlace chrome/installer/linux/BUILD.gn \
         --replace-fail 'import("//build/config/sysroot.gni")' 'import("//build/config/sysroot.gni")
