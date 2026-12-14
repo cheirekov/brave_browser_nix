@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Temporary condition: the locked nixpkgs Chromium has not reached the exact
+# revision required by the current Brave Stable release.
+readonly NIXPKGS_CHROMIUM_DEFERRED=75
+
 repo_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 metadata="$repo_root/nix/sources.json"
 check_only=false
@@ -98,48 +102,93 @@ chromium_version=$(python3 "$repo_root/scripts/update_sources.py" \
   --version "$latest" --core "$core_path" --core-hash "$core_hash" --output "$metadata")
 
 (cd "$repo_root" && nix flake update nixpkgs)
-pinned_chromium=$(cd "$repo_root" && nix eval --impure --raw --expr \
-  'let f = builtins.getFlake (toString ./.); in (import f.inputs.nixpkgs { system = "x86_64-linux"; }).chromium.version')
+pinned_chromium=$(cd "$repo_root" && nix eval --impure --raw --expr '
+  let
+    f = builtins.getFlake (toString ./.);
+    pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; };
+    metadata = builtins.fromJSON (builtins.readFile ./nix/sources.json);
+  in (import ./nix/chromium-source.nix {
+    available = pkgs.chromium.version;
+    required = metadata.chromiumVersion;
+    revision = pkgs.chromium.passthru.upstream-info.DEPS.src.rev or null;
+  }).version')
 if [[ $pinned_chromium != "$chromium_version" ]]; then
   printf 'nixpkgs Chromium is %s, but Brave requires %s; retry after nixpkgs updates\n' \
     "$pinned_chromium" "$chromium_version" >&2
-  exit 1
+  exit "$NIXPKGS_CHROMIUM_DEFERRED"
 fi
 
-core_npm_log="$temporary/core-npm.log"
-if ! (cd "$repo_root" && nix build --no-link --impure --expr \
-  'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).coreNodeModules') \
-  >"$core_npm_log" 2>&1; then
-  got=$(sed -n 's/^[[:space:]]*got:[[:space:]]*\(sha256-[^[:space:]]*\)$/\1/p' "$core_npm_log" | tail -1)
-  [[ -n $got ]] || { cat "$core_npm_log" >&2; exit 1; }
-  jq --arg hash "$got" '.coreNodeModulesHash = $hash' "$metadata" > "$temporary/sources.updated.json"
-  cp "$temporary/sources.updated.json" "$metadata"
+package_manager=$(jq -r '.corePackageManager // "npm"' "$metadata")
+case $package_manager in
+pnpm)
+  core_pnpm_log="$temporary/core-pnpm.log"
+  if ! (cd "$repo_root" && nix build --no-link --impure --expr \
+    'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).corePnpmDeps') \
+    >"$core_pnpm_log" 2>&1; then
+    got=$(sed -n 's/^[[:space:]]*got:[[:space:]]*\(sha256-[^[:space:]]*\)$/\1/p' "$core_pnpm_log" | tail -1)
+    [[ -n $got ]] || { cat "$core_pnpm_log" >&2; exit 1; }
+    jq --arg hash "$got" '.corePnpmDepsHash = $hash' "$metadata" > "$temporary/sources.updated.json"
+    cp "$temporary/sources.updated.json" "$metadata"
+    (cd "$repo_root" && nix build --no-link --impure --expr \
+      'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).corePnpmDeps')
+  fi
+  # Prove that pnpm 11 can reconstruct the workspace offline. Lifecycle
+  # scripts run later in the writable browser source tree under allowBuilds.
   (cd "$repo_root" && nix build --no-link --impure --expr \
     'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).coreNodeModules')
-fi
+  ;;
+npm)
+  core_npm_log="$temporary/core-npm.log"
+  if ! (cd "$repo_root" && nix build --no-link --impure --expr \
+    'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).coreNodeModules') \
+    >"$core_npm_log" 2>&1; then
+    got=$(sed -n 's/^[[:space:]]*got:[[:space:]]*\(sha256-[^[:space:]]*\)$/\1/p' "$core_npm_log" | tail -1)
+    [[ -n $got ]] || { cat "$core_npm_log" >&2; exit 1; }
+    jq --arg hash "$got" '.coreNodeModulesHash = $hash' "$metadata" > "$temporary/sources.updated.json"
+    cp "$temporary/sources.updated.json" "$metadata"
+    (cd "$repo_root" && nix build --no-link --impure --expr \
+      'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).coreNodeModules')
+  fi
 
-leo_log="$temporary/leo.log"
-if ! (cd "$repo_root" && nix build --no-link --impure --expr \
-  'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).leoArtifacts') \
-  >"$leo_log" 2>&1; then
-  got=$(sed -n 's/^[[:space:]]*got:[[:space:]]*\(sha256-[^[:space:]]*\)$/\1/p' "$leo_log" | tail -1)
-  [[ -n $got ]] || { cat "$leo_log" >&2; exit 1; }
-  jq --arg hash "$got" '.leoNpmDepsHash = $hash' "$metadata" > "$temporary/sources.updated.json"
-  cp "$temporary/sources.updated.json" "$metadata"
-  (cd "$repo_root" && nix build --no-link --impure --expr \
-    'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).leoArtifacts')
-fi
+  leo_log="$temporary/leo.log"
+  if ! (cd "$repo_root" && nix build --no-link --impure --expr \
+    'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).leoArtifacts') \
+    >"$leo_log" 2>&1; then
+    got=$(sed -n 's/^[[:space:]]*got:[[:space:]]*\(sha256-[^[:space:]]*\)$/\1/p' "$leo_log" | tail -1)
+    [[ -n $got ]] || { cat "$leo_log" >&2; exit 1; }
+    jq --arg hash "$got" '.leoNpmDepsHash = $hash' "$metadata" > "$temporary/sources.updated.json"
+    cp "$temporary/sources.updated.json" "$metadata"
+    (cd "$repo_root" && nix build --no-link --impure --expr \
+      'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).leoArtifacts')
+  fi
+  ;;
+*)
+  printf 'unsupported core package manager: %s\n' "$package_manager" >&2
+  exit 1
+  ;;
+esac
 
 wdp_log="$temporary/wdp.log"
-if ! (cd "$repo_root" && nix build --no-link --impure --expr \
-  'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).wdpNodeModules') \
+wdp_attr=wdpNodeModules
+wdp_hash_key=wdpNodeModulesHash
+if [[ $(jq -r '.wdpPackageManager // "npm"' "$metadata") == pnpm ]]; then
+  wdp_attr=wdpPnpmDeps
+  wdp_hash_key=wdpPnpmDepsHash
+fi
+build_wdp() {
+  (cd "$repo_root" && nix build --no-link --impure --expr \
+    "let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = \"x86_64-linux\"; }; in (import ./nix/source.nix { inherit pkgs; }).$1")
+}
+if ! build_wdp "$wdp_attr" \
   >"$wdp_log" 2>&1; then
   got=$(sed -n 's/^[[:space:]]*got:[[:space:]]*\(sha256-[^[:space:]]*\)$/\1/p' "$wdp_log" | tail -1)
   [[ -n $got ]] || { cat "$wdp_log" >&2; exit 1; }
-  jq --arg hash "$got" '.wdpNodeModulesHash = $hash' "$metadata" > "$temporary/sources.updated.json"
+  jq --arg key "$wdp_hash_key" --arg hash "$got" '.[$key] = $hash' "$metadata" > "$temporary/sources.updated.json"
   cp "$temporary/sources.updated.json" "$metadata"
-  (cd "$repo_root" && nix build --no-link --impure --expr \
-    'let f = builtins.getFlake (toString ./.); pkgs = import f.inputs.nixpkgs { system = "x86_64-linux"; }; in (import ./nix/source.nix { inherit pkgs; }).wdpNodeModules')
+  build_wdp "$wdp_attr"
+fi
+if [[ $wdp_attr == wdpPnpmDeps ]]; then
+  build_wdp wdpNodeModules
 fi
 
 (cd "$repo_root" && nix flake check && ./scripts/verify.sh --source . && git diff --check)

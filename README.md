@@ -89,21 +89,20 @@ Chromium version. nixpkgs assembles that graph from individually hashed Gitiles
 sources; no `gclient` download or other network access occurs in the browser
 build.
 
-Core npm dependencies are realized as the separate fixed-output
-`coreNodeModules` derivation. This is necessary because Brave includes git
-dependencies whose nested legacy lockfiles cannot be represented correctly by
-the current nixpkgs npm cache fetcher. Network access is confined to that
-hash-pinned dependency derivation; its npm download cache is deliberately not
-copied into the result because npm records request timestamps and response
-dates there. The Chromium/Brave compilation consumes the immutable node tree
-offline. Store-specific shebang patching and native module rebuilds happen only
-in the normal sandboxed browser derivation, not in the fixed-output dependency
-result. The npm bootstrap can therefore be validated without unpacking or
-compiling Chromium.
+The metadata records Brave core's dependency manager. Releases through the
+1.93 line use the root `package-lock.json`; their dependencies and separate
+`@brave/leo` build remain compatible with the existing fixed-output npm path.
+Newer releases use `pnpm-lock.yaml`. They are fetched with pnpm 11,
+`fetchPnpmDeps`, and fetcher version 4, then installed offline with scripts
+disabled. The browser derivation runs only the lifecycle scripts authorized by
+upstream `allowBuilds`, so the workspace owns the `@brave/leo` preparation.
+The Chromium/Brave compilation consumes the resulting immutable node tree
+offline in both cases.
 
-The Web Discovery dependency is handled by its own fixed-output derivation.
-Both its npm tree and the patched generated `modules` tree are copied into the
-writable build source before Brave's patch and build phases.
+Web Discovery uses its own pinned dependency graph. Its legacy npm lockfile
+uses the original fixed-output derivation. New releases use a separate
+fixed-output pnpm store, then install from that store offline. The browser
+build copies the resulting dependency and workspace trees into the source.
 
 Brave currently declares `enable_tor` in
 `components/tor/buildflags/buildflags.gni`. Its buildflag target maps that GN
@@ -125,6 +124,57 @@ All downstream modifications are described in this README and
 [`patches/README.md`](patches/README.md): the GN argument, output packaging,
 neutral icon, executable/desktop naming, and profile-selecting wrapper.
 
+## Graphics runtime
+
+The `br` wrapper includes Mesa in its runtime closure. On NixOS it selects
+`/run/opengl-driver`; on other Linux distributions it uses the packaged Mesa
+runtime. It exports the matching GLX/EGL, DRI, VA-API, and Vulkan search paths
+without adding experimental Chromium flags. The existing X11/Wayland choice
+and the profile at `~/.config/br` are unchanged.
+
+## Brave services and extensions
+
+The Nix cache signature establishes package provenance. Brave-hosted Sync uses
+a separate `BraveServiceKey` request header as well as a token derived from the
+Sync chain. Public source builds leave the service key empty, so an enabled
+Sync setup and a local token do not guarantee that the hosted service accepts
+the client. Do not put a private service key in a Nix expression or CI build
+argument that can be copied into a public store or cache.
+
+Chrome Web Store extension packages have their own CRX publisher proof. Keep
+verification enabled and diagnose failures using the message shown by
+**Add to Brave**. Opening the store or downloading a CRX alone does not test
+the browser's installer.
+
+To validate a new build, use a temporary profile with no managed or unpacked
+copy of the extension. Install the public Bitwarden extension from the Chrome
+Web Store, confirm its ID and source in `brave://extensions`, then restart the
+browser and check that it stays enabled. Trigger an update check in the
+extensions page and verify the updater response for that extension. Confirm
+an actual version change separately when the store has a newer release.
+If installation fails, record the browser version, installer error, applicable
+extension policies from `brave://policy`, and HTTP status from the extension
+updater. Keep cookies, credentials, and full network logs out of public issues.
+
+For hosted Sync, use `brave://sync-internals` to check the server URL, HTTP
+status, and whether a sync cycle completed. A generated chain token and an
+HTTP 403 point to a service authorization failure. Confirm whether Brave
+supports access for downstream builds before changing authentication.
+[Brave build configuration](https://github.com/brave/brave-browser/wiki/Build-configuration)
+documents the service settings separately from package signing.
+
+[Brave's `go-sync` server](https://github.com/brave/go-sync) is an option for a
+separate test chain. Brave documents a custom Sync URL for
+[desktop and Android](https://github.com/brave/brave-browser/issues/43181).
+Check support on the target mobile release first, especially on
+[iOS](https://github.com/brave/brave-browser/issues/48659). Before moving any
+existing data, confirm two-way sync using a disposable bookmark and the same
+server URL on both clients. Keep the existing chain intact during that test.
+
+On non-NixOS systems with the proprietary NVIDIA driver, launch `br` through a
+system driver wrapper such as NixGL so the userspace libraries match the loaded
+kernel driver. That configuration is outside the packaged Mesa fallback.
+
 ## Updating
 
 Check the official Linux Stable channel without changing files:
@@ -142,11 +192,17 @@ Apply an update locally:
 The updater reads Brave's official Linux x64 Stable channel endpoint (not
 GitHub's ambiguous `latest` release). It rejects beta, nightly, arbitrary
 `--version` values, and downgrades. It fetches the tagged core, regenerates all
-Brave DEPS hashes and npm metadata, updates the nixpkgs lock, verifies an exact
-Chromium version match, and runs the lightweight checks. If nixpkgs has not yet
-packaged Brave's Chromium revision, the update fails and restores both metadata
-files; retry after nixpkgs catches up. Other Brave channels are never followed
-by scheduled automation.
+Brave DEPS hashes and dependency metadata, updates the nixpkgs lock, verifies
+an exact Chromium version match, and runs the lightweight checks. If nixpkgs
+has not yet packaged Brave's Chromium revision, the updater exits with the
+temporary status `75` and restores both metadata files. The scheduled workflow
+treats only this status as a successful deferred update, records the reason in
+its job summary, and publishes no PR. Unsupported source formats, hash failures,
+and test failures remain errors. The sole Chromium exception is the verified
+`159.0.8154.58` to `159.0.8154.59` upstream patch, which changes only
+`chrome/VERSION` and retains exactly the same dependency revisions. Once
+nixpkgs supplies `.59` directly the patch is skipped. Scheduled automation
+tracks the Stable channel.
 
 The scheduled GitHub workflow opens or updates an idempotent
 `automation/brave-VERSION` pull request. Before updating an existing branch it
@@ -154,7 +210,10 @@ requires one unmerged automation commit, the GitHub Actions bot identity, the
 expected commit subject, and changes confined to `flake.lock` and
 `nix/sources.json`. Updates use an exact remote SHA lease; a foreign edit or
 race fails closed. A closed PR is not silently replaced with a duplicate. The
-workflow never merges and never starts the full browser build.
+workflow never merges and never starts the full browser build. After publishing
+a new PR, it closes an older Stable PR only when the bot identity, expected
+subject, one-commit ancestry, and metadata-only file list are all proven. It
+retains the old remote branch.
 
 The updater uses the ephemeral repository `GITHUB_TOKEN` with only
 `contents: write` and `pull-requests: write`. Repository Settings → Actions →
@@ -185,6 +244,18 @@ nix flake check
 ./scripts/verify.sh --source .
 ```
 
+Before a full build, the pinned Chromium patch set and Brave source patches
+can be applied to the exact locked source snapshot without running GN or
+compiling:
+
+```console
+nix build .#source-patch-preflight
+```
+
+This opt-in preflight is intentionally separate from the scheduled metadata
+updater and lightweight checks because preparing and patching Chromium source
+adds substantial download and disk costs.
+
 Full verification after the resource-intensive build:
 
 ```console
@@ -193,12 +264,16 @@ nix build .#br
 ```
 
 The full verifier checks `/bin/br`, `--version`, the desktop entry, runtime
-resource links, the isolated-profile wrapper, and the installed `args.gn` for
-`enable_tor=false`. The recorded GN configuration is stronger evidence than
-searching binary strings; upstream compile guards then exclude the Tor UI and
-implementation. A full build belongs on a large self-hosted runner and is not
-enabled on ordinary GitHub-hosted runners. It is available only through the
-`full Brave build` workflow's manual dispatch.
+resource links, the isolated-profile wrapper, and the installed `args.gn`.
+It requires `enable_tor=false`, release mode, and both `dcheck_always_on` and
+`enable_expensive_dchecks` disabled. Chromium enables these diagnostic
+assertions by default in community builds, where they can abort the browser.
+The manual `full Brave build` workflow submits the selected
+commit to the AWS orchestrator using the large memory-heavy worker profile.
+GitHub Actions completes after submission. The commit receives a separate
+`Nix AWS / br / x86_64-linux / large / memory-heavy` Check when AWS finishes.
+Configure the protected environment using the infrastructure project's
+[GitHub CI setup](https://github.com/cheirekov/nix-aws-build-infra/blob/ead40e563f321e343600ec9d3aacda7c8a6cf5ac/docs/github-ci.md).
 
 For the recommended release gate:
 
@@ -210,8 +285,57 @@ For the recommended release gate:
 3. Confirm that the run title and `Confirmed full-build selection` summary show
    the intended ref, commit, Stable channel, and version. A mismatch stops
    before provisioning the large builder.
-4. Merge only after that exact commit's full build and result verification
-   succeed. If the PR head changes, run the manual build again for the new SHA.
+4. Merge after the Nix AWS Check succeeds on that exact commit. The Check
+   covers the build, result verification and cache publication. If the PR head
+   changes, dispatch a new build for the new SHA.
+
+### Graphical smoke test and profile acceptance
+
+Run the staged executable from the target desktop before installing it:
+
+```console
+python3 scripts/smoke_browser.py ./result
+```
+
+The script uses a disposable home and XDG directories. It opens no remote
+pages and uses a private DevTools pipe. It tests the browser-reported Linux
+sandbox, reads known canvas and image colors from a compositor screenshot,
+follows a local link, and reports the GL renderer and GPU compositor status.
+For hardware acceptance, run it on the target display session and check the
+renderer and compositing status against the expected hardware. A virtual
+display or software renderer covers basic rendering. Run on X11 and Wayland
+separately where both matter.
+
+For the reported tab crashes, run a separate test on the target machine with
+hardware acceleration enabled. Open and close an image and a video in Telegram
+Web, navigate and play media on Facebook, and open and use ChatGPT. Repeat after
+a clean restart. Record the browser version and whether any tab crashes, the
+browser exits, or Crashpad records a new fatal report. Use the same actions on
+the previous release when comparing results.
+
+On Ubuntu, a sandbox startup failure can involve AppArmor's restrictions on
+unprivileged user namespaces or a setuid helper that cannot elevate in the
+current session. Correlate a fresh failure with kernel AppArmor events and
+check the configured helper's owner, mode, mount flags, and launch context.
+Keep the browser sandbox and host restrictions enabled. [Ubuntu AppArmor
+documentation][ubuntu-apparmor] describes the namespace policy.
+
+For an existing profile, fully quit the original browser and record its data
+root and profile directory from `brave://version`. The display name shown in
+the profile menu can differ from the directory name. Save the complete user
+data root, including `Local State`, in a private backup. Make a separate
+working copy under a fresh private XDG configuration root named `config/br`;
+use a separate XDG cache root as well. Launch the staged executable on that
+copy from the same desktop account with `--disable-sync` while checking local
+migration. Verify the copied profile path before opening existing data. Verify
+profile selection, bookmarks, history, local extension state and persistence
+across a clean restart. Check keyring-backed data separately and use an
+independent test profile for live Sync acceptance. If a rollback is needed,
+close the candidate and use the previous executable with the original profile
+or a fresh copy of the pre-upgrade backup. A profile opened by a newer Chromium
+may have a newer schema.
+
+[ubuntu-apparmor]: https://documentation.ubuntu.com/release-notes/24.04/#unprivileged-user-namespace-restrictions
 
 ## Licensing
 

@@ -24,6 +24,7 @@
         {
           inherit (pkgs) br;
           default = pkgs.br;
+          source-patch-preflight = pkgs.br.passthru.sourcePatchPreflight;
         }
       );
 
@@ -56,12 +57,33 @@
             test ${nixpkgs.lib.escapeShellArg package.pname} = br
             test ${nixpkgs.lib.escapeShellArg package.version} = \
               ${nixpkgs.lib.escapeShellArg sourceMetadata.version}
+            test ${
+              nixpkgs.lib.escapeShellArg (
+                toString (
+                  nixpkgs.lib.all (
+                    patch:
+                    !(nixpkgs.lib.hasInfix "revert-Show-Linux-first-run-terms-of-service-dialog-by-default.patch" (
+                      toString patch
+                    ))
+                  ) package.unwrapped.patches
+                )
+              )
+            } = 1
             touch "$out"
           '';
 
-          npm-dependencies = package.unwrapped.passthru.sources.coreNodeModules;
-          leo-artifacts = package.unwrapped.passthru.sources.leoArtifacts;
+          core-dependencies = package.unwrapped.passthru.sources.coreNodeModules;
+          web-discovery-dependencies = package.unwrapped.passthru.sources.wdpNodeModules;
           devtools-esbuild = package.unwrapped.passthru.sources.devtoolsEsbuild;
+        }
+        // nixpkgs.lib.optionalAttrs ((sourceMetadata.corePackageManager or "npm") == "npm") {
+          leo-artifacts = package.unwrapped.passthru.sources.leoArtifacts;
+        }
+        // nixpkgs.lib.optionalAttrs ((sourceMetadata.corePackageManager or "npm") == "pnpm") {
+          core-pnpm-cache = package.unwrapped.passthru.sources.corePnpmDeps;
+        }
+        // nixpkgs.lib.optionalAttrs ((sourceMetadata.wdpPackageManager or "npm") == "pnpm") {
+          web-discovery-pnpm-cache = package.unwrapped.passthru.sources.wdpPnpmDeps;
         }
       );
 
