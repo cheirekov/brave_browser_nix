@@ -263,6 +263,11 @@ nix build .#br
 ./scripts/verify.sh ./result
 ```
 
+Workers with a private persistent cache mounted at `/compiler-cache` can select
+`br-ccache`. This target applies the Chromium source redirects before passing
+the compiler command to ccache. It has a separate Nix output path and checks
+for a writable cache before configuring the browser.
+
 The full verifier checks `/bin/br`, `--version`, the desktop entry, runtime
 resource links, the isolated-profile wrapper, and the installed `args.gn`.
 It requires `enable_tor=false`, release mode, and both `dcheck_always_on` and

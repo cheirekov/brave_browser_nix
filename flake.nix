@@ -24,6 +24,7 @@
         {
           inherit (pkgs) br;
           default = pkgs.br;
+          br-ccache = pkgs.br.override { persistentCompilerCache = true; };
           source-patch-preflight = pkgs.br.passthru.sourcePatchPreflight;
         }
       );

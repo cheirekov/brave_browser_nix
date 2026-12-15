@@ -14,6 +14,7 @@
   libkrb5,
   mesa,
   xdg-utils,
+  persistentCompilerCache ? false,
 }:
 let
   sources = import ./nix/source.nix { inherit pkgs; };
@@ -31,6 +32,27 @@ let
     ''import("//brave/build/args/desktop_defaults.gni")''
   ];
   redirectCC = pkgs.writeShellScript "brave-redirect-cc" (builtins.readFile ./nix/redirect-cc.sh);
+  cachedCC = pkgs.writeShellScript "brave-cache-cc" ''
+    set -eu
+    compiler=$(command -v -- "$1")
+    shift
+    export CCACHE_NAMESPACE="$compiler"
+    exec ${pkgs.ccache}/bin/ccache "$compiler" "$@"
+  '';
+  # Apply the source override before ccache sees the compiler arguments.
+  redirectCachedCC = pkgs.writeShellScript "brave-redirect-cache-cc" ''
+    exec ${redirectCC} ${cachedCC} "$@"
+  '';
+  compilerCacheSetup = ''
+    if [ ! -w /compiler-cache ]; then
+      echo 'br-ccache requires a writable persistent /compiler-cache mount' >&2
+      exit 1
+    fi
+    read -r cache_block_size cache_blocks < <(stat -f -c '%S %b' /compiler-cache)
+    export CCACHE_CONFIGPATH=/dev/null CCACHE_DIR=/compiler-cache CCACHE_COMPILERCHECK=content
+    export CCACHE_BASEDIR="$NIX_BUILD_TOP" CCACHE_MAXSIZE="$((cache_block_size * cache_blocks * 8 / 10 / 1048576))MiB"
+    export CCACHE_TEMPDIR="$TMPDIR/br-ccache-tmp" CCACHE_UMASK=002
+  '';
 
   chromiumPatches = base:
     builtins.filter (
@@ -274,7 +296,7 @@ let
       # Brave normally redirects Chromium compilation units through Siso so
       # matching brave/chromium_src wrappers are compiled instead. Nixpkgs
       # builds with Ninja, so provide the equivalent compiler wrapper.
-      cc_wrapper = "${redirectCC}";
+      cc_wrapper = "${if persistentCompilerCache then redirectCachedCC else redirectCC}";
     };
 
     installPhase = ''
@@ -314,11 +336,19 @@ let
   # Brave's own build command imports these defaults before adding individual
   # GN arguments. chromium.passthru.mkDerivation accepts only key/value flags,
   # so prepend the imports to the generated --args string afterwards.
-  unwrapped = unwrappedBase.overrideAttrs (old: {
-    configurePhase =
-      builtins.replaceStrings [ "gn gen --args='" ] [ "gn gen --args='${braveGnImports} " ]
-        old.configurePhase;
-  });
+  unwrapped = unwrappedBase.overrideAttrs (
+    old:
+    {
+      configurePhase =
+        lib.optionalString persistentCompilerCache compilerCacheSetup
+        + builtins.replaceStrings [ "gn gen --args='" ] [ "gn gen --args='${braveGnImports} " ] old.configurePhase;
+    }
+    // lib.optionalAttrs persistentCompilerCache {
+      postBuild = (old.postBuild or "") + ''
+        ${pkgs.ccache}/bin/ccache --show-stats
+      '';
+    }
+  );
 
   sourcePatchPreflight = pkgs.stdenvNoCC.mkDerivation {
     pname = "br-source-patch-preflight";
