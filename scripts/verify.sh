@@ -32,7 +32,7 @@ verify_source() {
     || die "package does not disable expensive DCHECKs"
   grep -Eq 'use_mold[[:space:]]*=[[:space:]]*false' "$root/package.nix" \
     || die "package does not disable Chromium's unavailable CIPD mold linker"
-  grep -Fq 'cc_wrapper = "${redirectCC}"' "$root/package.nix" \
+  grep -Fq 'cc_wrapper = "${if persistentCompilerCache then redirectCachedCC else redirectCC}"' "$root/package.nix" \
     || die "package does not redirect Brave chromium_src compilation units"
   [[ -f $root/nix/redirect-cc.sh ]] \
     || die "Brave chromium_src compiler redirect wrapper is missing"

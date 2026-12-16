@@ -87,13 +87,13 @@ jobs:
   build:
     name: build Brave ${{ needs.validate-selection.outputs.version }} at ${{ needs.validate-selection.outputs.ref }}
     needs: validate-selection
-    uses: cheirekov/nix-aws-build-infra/.github/workflows/nix-job.yml@ead40e563f321e343600ec9d3aacda7c8a6cf5ac
+    uses: cheirekov/nix-aws-build-infra/.github/workflows/nix-job.yml@c83c859d5f3e20f466a9cb2f5bf7cdb3805b4aa4
     permissions:
       id-token: write
     with:
       commit: ${{ needs.validate-selection.outputs.sha }}
-      flake_attribute: br
-      verification_script: scripts/verify.sh
+      flake_attribute: br-ccache
+      execution_policy: shared-public-git
       system: x86_64-linux
       profile: large
       workload: memory-heavy

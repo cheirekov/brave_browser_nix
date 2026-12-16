@@ -411,7 +411,7 @@ in
 assert lib.assertMsg (
   chromiumSource.version == sources.chromiumVersion
 ) "br requires Chromium ${sources.chromiumVersion}; nixpkgs supplies ${chromium.version}";
-stdenv.mkDerivation {
+stdenv.mkDerivation ({
   pname = "br";
   inherit (sources) version;
   dontUnpack = true;
@@ -443,4 +443,12 @@ stdenv.mkDerivation {
   meta = unwrapped.meta // {
     mainProgram = "br";
   };
-}
+} // lib.optionalAttrs persistentCompilerCache {
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    export HOME="$(mktemp -d)"
+    ${pkgs.bash}/bin/bash ${./scripts/verify.sh} "$out"
+    runHook postInstallCheck
+  '';
+})
