@@ -141,17 +141,19 @@ Sync setup and a local token do not guarantee that the hosted service accepts
 the client. Do not put a private service key in a Nix expression or CI build
 argument that can be copied into a public store or cache.
 
-Chrome Web Store extension packages have their own CRX publisher proof. Keep
-verification enabled and diagnose failures using the message shown by
-**Add to Brave**. Opening the store or downloading a CRX alone does not test
-the browser's installer.
+`br` uses Chromium's default Google Web Store endpoint for installing and
+updating public extensions. Brave's component updater uses its own endpoint.
+The stock Brave Web Store routing requires a service key and returned HTTP 403
+for this public source build. Chromium's Web Store CRX publisher proof and
+extension policies apply to the direct Google route.
 
 To validate a new build, use a temporary profile with no managed or unpacked
 copy of the extension. Install the public Bitwarden extension from the Chrome
 Web Store, confirm its ID and source in `brave://extensions`, then restart the
 browser and check that it stays enabled. Trigger an update check in the
-extensions page and verify the updater response for that extension. Confirm
-an actual version change separately when the store has a newer release.
+extensions page and verify the Google updater response for that extension. A
+successful `noupdate` response confirms the update check. Confirm an actual
+version change separately when the store has a newer release.
 If installation fails, record the browser version, installer error, applicable
 extension policies from `brave://policy`, and HTTP status from the extension
 updater. Keep cookies, credentials, and full network logs out of public issues.

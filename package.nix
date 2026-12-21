@@ -99,6 +99,7 @@ let
     else
       patch --batch --forward -p1 < ${./patches/0001-use-br-user-data-directory.patch}
     fi
+    patch --batch --forward --fuzz=0 -p1 < ${./patches/0004-use-chromium-webstore-updates.patch}
   '';
 
   unwrappedBase = chromium.passthru.mkDerivation (base: {
