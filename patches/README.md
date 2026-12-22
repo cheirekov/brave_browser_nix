@@ -26,6 +26,12 @@ instead of `--user-data-dir`. The patch therefore prevents a second
 `0003-modern-user-data-directory.patch` preserves this profile location after
 upstream reorganized its Linux profile code.
 
+`0004-use-chromium-webstore-updates.patch` lets the Brave extensions client
+inherit Chromium's Web Store URL handling for public extension installs and
+updates. Its browser test checks that the Chromium Web Store and Brave
+component updater endpoints are distinct. The package and source patch
+preflight apply it to the pinned upstream tree.
+
 `chromium-159.0.8154.59.patch` is the complete upstream `.58` → `.59`
 diff (Chromium commit `feb46ee808abee961e9321277b70b55697d3f8ad`).
 For this Chromium version, `nix/chromium-source.nix` also pins the two WebUI
@@ -34,8 +40,8 @@ The build restores each file if the Chromium snapshot does not contain it.
 
 Tor is disabled independently with Brave's supported `enable_tor=false` GN
 argument. Apart from the compatibility fix needed to run Brave's patch driver,
-Brave's own patch series remains unchanged and is applied before the profile
-path patch.
+Brave's own patch series remains unchanged and is applied before the downstream
+profile and Web Store patches.
 
 The runtime graphics fix does not require a source patch. The installed wrapper
 uses `/run/opengl-driver` on NixOS and the packaged Mesa runtime elsewhere,
