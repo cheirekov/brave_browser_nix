@@ -1,8 +1,9 @@
 {
   pkgs,
+  metadataFile ? ./sources.json,
 }:
 let
-  metadata = builtins.fromJSON (builtins.readFile ./sources.json);
+  metadata = builtins.fromJSON (builtins.readFile metadataFile);
   fetch =
     value:
     pkgs.fetchzip {
@@ -12,27 +13,52 @@ let
   deps = pkgs.lib.mapAttrs (_path: fetch) metadata.deps;
   core = fetch metadata.core;
   devtoolsEsbuild = fetch metadata.devtoolsEsbuild;
-  leo = fetch metadata.leo;
-
-  leoArtifacts = pkgs.buildNpmPackage {
-    pname = "br-leo-artifacts";
-    inherit (metadata) version;
-    src = leo;
-    nodejs = pkgs.nodejs_24;
-    npmDepsHash = metadata.leoNpmDepsHash;
-    makeCacheWritable = true;
-    npmBuildScript = "build";
-    dontFixup = true;
-    installPhase = ''
-      runHook preInstall
-      rm -rf node_modules
-      mkdir -p "$out"
-      cp -a . "$out/"
-      runHook postInstall
-    '';
+  corePackageManager = metadata.corePackageManager or "npm";
+  isPnpm = corePackageManager == "pnpm";
+  bravePnpm = import ./brave-pnpm.nix {
+    inherit pkgs;
+    inherit (metadata) chromiumVersion;
   };
+  braveNode =
+    if pkgs.lib.versionAtLeast metadata.chromiumVersion "159" then pkgs.nodejs_26 else pkgs.nodejs_24;
+  leo = if isPnpm then null else fetch metadata.leo;
 
-  coreNodeModules = pkgs.stdenvNoCC.mkDerivation {
+  leoArtifacts =
+    if isPnpm then
+      null
+    else
+      pkgs.buildNpmPackage {
+        pname = "br-leo-artifacts";
+        inherit (metadata) version;
+        src = leo;
+        nodejs = pkgs.nodejs_24;
+        npmDepsHash = metadata.leoNpmDepsHash;
+        makeCacheWritable = true;
+        npmBuildScript = "build";
+        dontFixup = true;
+        installPhase = ''
+          runHook preInstall
+          rm -rf node_modules
+          mkdir -p "$out"
+          cp -a . "$out/"
+          runHook postInstall
+        '';
+      };
+
+  corePnpmDeps =
+    if isPnpm then
+      pkgs.fetchPnpmDeps {
+        pname = "br-core-pnpm-deps";
+        inherit (metadata) version;
+        src = core;
+        pnpm = bravePnpm;
+        fetcherVersion = 4;
+        hash = metadata.corePnpmDepsHash;
+      }
+    else
+      null;
+
+  npmCoreNodeModules = pkgs.stdenvNoCC.mkDerivation {
     pname = "br-core-node-modules";
     inherit (metadata) version;
     nativeBuildInputs = [
@@ -63,42 +89,101 @@ let
     '';
   };
 
-  wdpNodeModules = pkgs.stdenvNoCC.mkDerivation {
-    pname = "br-web-discovery-node-modules";
+  pnpmCoreNodeModules = pkgs.stdenvNoCC.mkDerivation {
+    pname = "br-core-node-modules";
     inherit (metadata) version;
-    src = deps."vendor/web-discovery-project";
+    src = core;
+    pnpmDeps = corePnpmDeps;
     nativeBuildInputs = [
-      pkgs.nodejs_24
-      pkgs.cacert
+      braveNode
+      bravePnpm
+      pkgs.pnpmConfigHook
     ];
-    dontConfigure = true;
     dontBuild = true;
     dontFixup = true;
-    outputHashMode = "recursive";
-    outputHashAlgo = "sha256";
-    outputHash = metadata.wdpNodeModulesHash;
-    SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
     installPhase = ''
       runHook preInstall
-      export HOME="$TMPDIR/home"
-      export npm_config_cache="$TMPDIR/npm-cache"
-      npm ci --ignore-scripts --no-audit --no-fund
-      node node_modules/patch-package/index.js
       mkdir -p "$out"
-      cp -a node_modules modules "$out/"
+      cp -a node_modules "$out/"
       runHook postInstall
     '';
   };
+
+  coreNodeModules = if isPnpm then pnpmCoreNodeModules else npmCoreNodeModules;
+
+  wdpSource = deps."vendor/web-discovery-project";
+  wdpUsesPnpm = (metadata.wdpPackageManager or "npm") == "pnpm";
+  wdpPnpmDeps = pkgs.fetchPnpmDeps {
+    pname = "br-web-discovery-pnpm-deps";
+    inherit (metadata) version;
+    src = wdpSource;
+    pnpm = pkgs.pnpm_11;
+    fetcherVersion = 4;
+    hash = metadata.wdpPnpmDepsHash;
+  };
+  wdpNodeModules =
+    if wdpUsesPnpm then
+      pkgs.stdenvNoCC.mkDerivation {
+        pname = "br-web-discovery-node-modules";
+        inherit (metadata) version;
+        src = wdpSource;
+        pnpmDeps = wdpPnpmDeps;
+        nativeBuildInputs = [
+          pkgs.nodejs_24
+          pkgs.pnpm_11
+          pkgs.pnpmConfigHook
+        ];
+        dontBuild = true;
+        dontFixup = true;
+        installPhase = ''
+          runHook preInstall
+          mkdir -p "$out"
+          cp -a node_modules modules "$out/"
+          runHook postInstall
+        '';
+      }
+    else
+      pkgs.stdenvNoCC.mkDerivation {
+        pname = "br-web-discovery-node-modules";
+        inherit (metadata) version;
+        src = wdpSource;
+        nativeBuildInputs = [
+          pkgs.nodejs_24
+          pkgs.cacert
+        ];
+        dontConfigure = true;
+        dontBuild = true;
+        dontFixup = true;
+        outputHashMode = "recursive";
+        outputHashAlgo = "sha256";
+        outputHash = metadata.wdpNodeModulesHash;
+        SSL_CERT_FILE = "${pkgs.cacert}/etc/ssl/certs/ca-bundle.crt";
+        installPhase = ''
+          runHook preInstall
+          export HOME="$TMPDIR/home"
+          export npm_config_cache="$TMPDIR/npm-cache"
+          npm ci --ignore-scripts --no-audit --no-fund
+          node node_modules/patch-package/index.js
+          mkdir -p "$out"
+          cp -a node_modules modules "$out/"
+          runHook postInstall
+        '';
+      };
 in
 metadata
 // {
   inherit
     core
+    braveNode
+    bravePnpm
+    corePackageManager
     coreNodeModules
+    corePnpmDeps
     deps
     devtoolsEsbuild
     leo
     leoArtifacts
     wdpNodeModules
+    wdpPnpmDeps
     ;
 }

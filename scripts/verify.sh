@@ -24,9 +24,15 @@ verify_source() {
     || die "package does not set enable_tor=false"
   grep -Eq 'is_official_build[[:space:]]*=[[:space:]]*false' "$root/package.nix" \
     || die "package does not select the community/source build mode"
+  grep -Eq 'is_debug[[:space:]]*=[[:space:]]*false' "$root/package.nix" \
+    || die "package does not select release mode"
+  grep -Eq 'dcheck_always_on[[:space:]]*=[[:space:]]*false' "$root/package.nix" \
+    || die "package does not disable always-on DCHECKs"
+  grep -Eq 'enable_expensive_dchecks[[:space:]]*=[[:space:]]*false' "$root/package.nix" \
+    || die "package does not disable expensive DCHECKs"
   grep -Eq 'use_mold[[:space:]]*=[[:space:]]*false' "$root/package.nix" \
     || die "package does not disable Chromium's unavailable CIPD mold linker"
-  grep -Fq 'cc_wrapper = "${redirectCC}"' "$root/package.nix" \
+  grep -Fq 'cc_wrapper = "${if persistentCompilerCache then redirectCachedCC else redirectCC}"' "$root/package.nix" \
     || die "package does not redirect Brave chromium_src compilation units"
   [[ -f $root/nix/redirect-cc.sh ]] \
     || die "Brave chromium_src compiler redirect wrapper is missing"
@@ -40,8 +46,10 @@ verify_source() {
     || die "wrapper does not isolate the profile"
   grep -Fq 'config_dir.Append("br")' "$root/patches/0001-use-br-user-data-directory.patch" \
     || die "compiled default profile path is not patched to br"
+  grep -Fq 'config_dir.Append("br")' "$root/patches/0003-modern-user-data-directory.patch" \
+    || die "modern Chromium profile path is not patched to br"
   grep -Fq 'rebase_path(installer_sysroot, root_build_dir)' \
-    "$root/patches/0002-allow-linux-installer-without-sysroot.patch" \
+    "$root/package.nix" \
     || die "Linux installer targets do not support the distro build without a sysroot"
   grep -Fq "import branding from './brave/build/commands/lib/branding.js'" \
     "$root/package.nix" \
@@ -57,6 +65,9 @@ verify_source() {
     || die "source updater does not preserve the pinned DevTools esbuild binary"
   grep -Fq 'brave/script:$(pwd)/tools/grit/grit/extern' "$root/package.nix" \
     || die "package does not provide Brave's Python module search paths"
+  if [[ $(jq -r '.corePackageManager // "npm"' "$metadata") == npm ]]; then
+    [[ $(jq -r .coreNodeModulesHash "$metadata") == sha256-* ]] \
+      || die "core npm dependencies are not hash-pinned"
   [[ $(jq -r .leo.hash "$metadata") == sha256-* ]] \
     || die "@brave/leo source is not hash-pinned"
   [[ $(jq -r .leoNpmDepsHash "$metadata") == sha256-* ]] \
@@ -67,17 +78,45 @@ verify_source() {
     || die "update script does not refresh @brave/leo npm dependencies"
   grep -Fq 'sources.leoArtifacts' "$root/package.nix" \
     || die "package does not install generated @brave/leo artifacts"
+  else
+    [[ $(jq -r '.corePackageManager // empty' "$metadata") == pnpm ]] \
+      || die "unsupported core package manager"
+    [[ $(jq -r .corePnpmDepsHash "$metadata") == sha256-* ]] \
+      || die "core pnpm store is not hash-pinned"
+    grep -Fq 'pnpm_config_offline=true pnpm rebuild' "$root/package.nix" \
+      || die "pnpm lifecycle scripts are not forced offline"
+  fi
+  local wdp_hash_key
+  case $(jq -r '.wdpPackageManager // "npm"' "$metadata") in
+    npm) wdp_hash_key=wdpNodeModulesHash ;;
+    pnpm) wdp_hash_key=wdpPnpmDepsHash ;;
+    *) die "unsupported Web Discovery package manager" ;;
+  esac
+  [[ $(jq -r --arg key "$wdp_hash_key" '.[$key]' "$metadata") == sha256-* ]] \
+    || die "Web Discovery dependencies are not hash-pinned"
+  grep -Fq '/run/opengl-driver/lib' "$root/nix/br-wrapper.sh" \
+    || die "wrapper does not select the NixOS graphics runtime"
+  grep -Fq 'LIBVA_DRIVERS_PATH=' "$root/nix/br-wrapper.sh" \
+    || die "wrapper does not configure VA-API driver discovery"
+  ! grep -Eq '\b(compgen|mapfile)\b' "$root/nix/br-wrapper.sh" \
+    || die "wrapper requires Bash builtins absent from Nix's minimal runtime shell"
+  grep -Fq 'for vulkan_icd in "$graphics_share"/vulkan/icd.d/*.json' \
+    "$root/nix/br-wrapper.sh" \
+    || die "wrapper does not discover packaged Vulkan ICDs"
+  grep -Fq -- "--replace-fail '@mesa@'" "$root/package.nix" \
+    || die "package does not retain the Mesa runtime in its closure"
   [[ $(grep -Fc 'for root, _, files in' "$root/patches/0000-fix-brave-patch-walker.patch") == 2 ]] \
     || die "Brave patch walker compatibility fix is incomplete"
-  [[ $(grep -nF '0000-fix-brave-patch-walker.patch' "$root/package.nix" | head -n1 | cut -d: -f1) \
-      -lt $(grep -nF 'python3 brave/script/apply-patches.py' "$root/package.nix" | head -n1 | cut -d: -f1) ]] \
-    || die "Brave patch walker fix is not applied before the patch driver"
+  grep -Fq 'scripts/apply-upstream-patches.sh' "$root/package.nix" \
+    || die "package does not use the Brave patch driver for source snapshots"
   grep -Fq "PATCH = 'patch'" "$root/patches/0000-fix-brave-patch-walker.patch" \
     || die "Brave patch walker does not use the offset-aware patch backend"
+  grep -Fq \
+    'revert-Show-Linux-first-run-terms-of-service-dialog-by-default.patch' \
+    "$root/package.nix" \
+    || die "duplicate nixpkgs/Brave Linux EULA patch is not filtered"
   grep -Fq 'cp chrome/VERSION chrome/VERSION.chromium' "$root/package.nix" \
     || die "Chromium version sidecar is not generated for the Git-free source"
-  [[ $(jq -r .coreNodeModulesHash "$metadata") == sha256-* ]] \
-    || die "core node_modules output is not hash-pinned"
   ! grep -R -Fq -- '--impure' "$root/package.nix" "$root/nix" \
     || die "normal package evaluation is impure"
   printf 'source policy: ok\n'
@@ -92,6 +131,12 @@ verify_result() {
     || die "recorded GN arguments do not contain enable_tor=false"
   grep -Eq '^is_official_build[[:space:]]*=[[:space:]]*false$' "$result/share/br/build-args.gn" \
     || die "recorded GN arguments do not select the community/source build mode"
+  grep -Eq '^is_debug[[:space:]]*=[[:space:]]*false$' "$result/share/br/build-args.gn" \
+    || die "recorded GN arguments do not select release mode"
+  grep -Eq '^dcheck_always_on[[:space:]]*=[[:space:]]*false$' "$result/share/br/build-args.gn" \
+    || die "recorded GN arguments do not disable always-on DCHECKs"
+  grep -Eq '^enable_expensive_dchecks[[:space:]]*=[[:space:]]*false$' "$result/share/br/build-args.gn" \
+    || die "recorded GN arguments do not disable expensive DCHECKs"
   grep -Eq '^use_mold[[:space:]]*=[[:space:]]*false$' "$result/share/br/build-args.gn" \
     || die "recorded GN arguments do not disable the unavailable CIPD mold linker"
   grep -Eq '^cc_wrapper[[:space:]]*=' "$result/share/br/build-args.gn" \

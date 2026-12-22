@@ -1,27 +1,22 @@
 {
-  "version": "1.93.137",
-  "tag": "v1.93.137",
+  "version": "1.101.63",
+  "tag": "v1.101.63",
   "channel": "stable",
-  "chromiumVersion": "151.0.7922.169",
+  "chromiumVersion": "159.0.8154.59",
   "core": {
-    "url": "https://github.com/brave/brave-core/archive/refs/tags/v1.93.137.tar.gz",
-    "hash": "sha256-FKkSt7GqqWmJW6LPUU6Tp9Dr5gnkbtq/IVJZFejC014="
+    "url": "https://github.com/brave/brave-core/archive/refs/tags/v1.101.63.tar.gz",
+    "hash": "sha256-1+7D+eB1WN5yombXs7UfdxajPgyoy9TS+qMl53MHdjk="
   },
-  "coreNodeModulesHash": "sha256-laxUmtmQqwcDydkqiU1CwK+WWS2rwdxpf5Huz3j3tJ0=",
-  "leo": {
-    "url": "https://github.com/brave/leo/archive/171b814b205217d651a76080a0c50a80d1b0c257.tar.gz",
-    "hash": "sha256-z6Ltx77+yiBwYGwnSSda1cZuGqJbQrvlImbmxdHxBRg="
-  },
-  "leoNpmDepsHash": "sha256-rZ6T4z7j0eMovTYA0fZOkp4ppTEDNPvc+DRnSc90N2U=",
+  "corePackageManager": "pnpm",
   "devtoolsEsbuild": {
     "url": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.25.1.tgz",
     "hash": "sha256-YpKIKUIyyntwm2UOhBXtzcI6TFVQyfOjMU97DqT122Y="
   },
-  "wdpNodeModulesHash": "sha256-zeq/oEdOt3UmfG7tVVIw7dJKk7g45Nfp3v+AqBtrPzM=",
+  "wdpPackageManager": "pnpm",
   "deps": {
     "components/brave_wallet/browser/zcash/rust/librustzcash/src": {
-      "url": "https://github.com/brave/librustzcash/archive/f34cb36d9287b76b52ba1a2ab58e50db96706dc8.tar.gz",
-      "hash": "sha256-JVA/FjShfEz8T0DWTmviNX50g5PJn1JATRKZ4K+tYHw="
+      "url": "https://github.com/brave/librustzcash/archive/f01f50d64214278552edbe4a34b9049244ce03c1.tar.gz",
+      "hash": "sha256-uk1GMjmqqSv4nXAP8szBUbNZqtsMspM3a55eMSm9DK0="
     },
     "third_party/argon2/src": {
       "url": "https://github.com/P-H-C/phc-winner-argon2/archive/62358ba2123abd17fccf2a108a301d4b52c01a7c.tar.gz",
@@ -59,13 +54,11 @@
       "url": "https://github.com/brave/gn-project-generators/archive/b76e14b162aa0ce40f11920ec94bfc12da29e5d0.tar.gz",
       "hash": "sha256-9nWqO24XOl+SLd8RovlYZYQgLc5ET2uc96JEGBLr/5s="
     },
-    "vendor/python-patch": {
-      "url": "https://github.com/brave/python-patch/archive/d8880110be6554686bc08261766538c2926d4e82.tar.gz",
-      "hash": "sha256-pjq0/j6Qg10rn68fBZFypqKGiqGWnZ7u/NV7U155iTk="
-    },
     "vendor/web-discovery-project": {
-      "url": "https://github.com/brave/web-discovery-project/archive/9eaf91916b25186ba613af030ffe6a8bb9984e6f.tar.gz",
-      "hash": "sha256-fldeuh8QctxsTTkP6q/xfd8T5ah5K9crcXKNphpoui4="
+      "url": "https://github.com/brave/web-discovery-project/archive/a550ae78be8d535ce297d0764732d8e6956343b3.tar.gz",
+      "hash": "sha256-UVbFEOX+Npsaj2KnvTaih6SDJqLqZEenTr3HB0pda4o="
     }
-  }
+  },
+  "wdpPnpmDepsHash": "sha256-pVayNUb4nhNxee3HOSWlsEMX20LeooZMRV83lXvu1OE=",
+  "corePnpmDepsHash": "sha256-kw201usNuXFQAwxiYT+X1spSqfssD+QMmqsDO3Xy5A4="
 }
